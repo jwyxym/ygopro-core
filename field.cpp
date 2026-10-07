@@ -1032,6 +1032,16 @@ void field::shuffle(uint8_t playerid, uint8_t location) {
 		}
 	}
 }
+void field::refresh_hand_public_status() {
+	for(int32_t p = 0; p < 2; ++p) {
+		for(auto& pcard : player[p].list_hand) {
+			effect* pub = pcard->is_affected_by_effect(EFFECT_PUBLIC);
+			if(!pub && pcard->is_position(POS_FACEUP))
+				core.shuffle_hand_check[p] = TRUE;
+			pcard->current.position = pub ? POS_FACEUP : POS_FACEDOWN;
+		}
+	}
+}
 void field::reset_sequence(uint8_t playerid, uint8_t location) {
 	if(location & (LOCATION_ONFIELD))
 		return;
@@ -3469,7 +3479,7 @@ int32_t field::is_player_can_remove(uint8_t playerid, card* pcard, uint32_t reas
 }
 int32_t field::is_chain_negatable(uint8_t chaincount) {
 	effect_set eset;
-	if(chaincount < 0 || chaincount > core.current_chain.size())
+	if(chaincount > core.current_chain.size())
 		return FALSE;
 	effect* peffect;
 	if(chaincount == 0)
@@ -3488,7 +3498,7 @@ int32_t field::is_chain_negatable(uint8_t chaincount) {
 }
 int32_t field::is_chain_disablable(uint8_t chaincount) {
 	effect_set eset;
-	if(chaincount < 0 || chaincount > core.current_chain.size())
+	if(chaincount > core.current_chain.size())
 		return FALSE;
 	effect* peffect;
 	if(chaincount == 0)
@@ -3508,7 +3518,7 @@ int32_t field::is_chain_disablable(uint8_t chaincount) {
 	return TRUE;
 }
 int32_t field::is_chain_disabled(uint8_t chaincount) {
-	if(chaincount < 0 || chaincount > core.current_chain.size())
+	if(chaincount > core.current_chain.size())
 		return FALSE;
 	chain* pchain;
 	if(chaincount == 0)
@@ -3529,7 +3539,7 @@ int32_t field::is_chain_disabled(uint8_t chaincount) {
 	return FALSE;
 }
 int32_t field::check_chain_target(uint8_t chaincount, card * pcard) {
-	if(chaincount < 0 || chaincount > core.current_chain.size())
+	if(chaincount > core.current_chain.size())
 		return FALSE;
 	chain* pchain;
 	if(chaincount == 0)

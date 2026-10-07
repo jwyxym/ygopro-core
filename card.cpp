@@ -44,9 +44,12 @@ uint32_t card::set_entity_code(uint32_t entity_code, bool remove_alias) {
 	return code;
 }
 uint32_t card::get_summon_info() {
+	if(temp.summon_info != UINT32_MAX) // prevent recursion, return the former value
+		return temp.summon_info;
 	effect_set effects;
 	effect_set effects2;
 	uint32_t res = summon_info;
+	temp.summon_info = res;
 	filter_effect(EFFECT_ADD_SUMMON_TYPE_KOISHI, &effects, FALSE);
 	filter_effect(EFFECT_REMOVE_SUMMON_TYPE_KOISHI, &effects);
 	filter_effect(EFFECT_CHANGE_SUMMON_TYPE_KOISHI, &effects2, FALSE);
@@ -56,13 +59,16 @@ uint32_t card::get_summon_info() {
 			res |= (effects[i]->get_value(this) & 0xff00ffff);
 		else
 			res &= ~(effects[i]->get_value(this) & 0xff00ffff);
+		temp.summon_info = res;
 	}
 	for (int32_t i = 0; i < effects2.size(); ++i) {
 		if (effects2[i]->code == EFFECT_CHANGE_SUMMON_TYPE_KOISHI)
 			res = (res & 0xff0000) | (effects2[i]->get_value(this) & 0xff00ffff);
 		else
 			res = ((effects2[i]->get_value(this) & 0xff) << 16) | (res & 0xff00ffff);
+		temp.summon_info = res;
 	}
+	temp.summon_info = UINT32_MAX;
 	return res;
 }
 
@@ -78,10 +84,13 @@ bool card_state::is_location(uint32_t loc) const {
 void card_state::init_state() {
 	code = UINT32_MAX;
 	code2 = UINT32_MAX;
+	card_type = UINT32_MAX;
 	type = UINT32_MAX;
 	level = UINT32_MAX;
 	rank = UINT32_MAX;
 	link = UINT32_MAX;
+	link_marker = UINT32_MAX;
+	summon_info = UINT32_MAX;
 	lscale = UINT32_MAX;
 	rscale = UINT32_MAX;
 	attribute = UINT32_MAX;
@@ -507,7 +516,6 @@ uint32_t card::get_another_code() {
 }
 int32_t card::is_set_card(uint32_t set_code) {
 	uint32_t code1 = get_code();
-	card_data dat1;
 	if (code1 == data.code) {
 		if (data.is_setcode(set_code))
 			return TRUE;
@@ -606,34 +614,73 @@ int32_t card::is_special_summon_set_card(uint32_t set_code) {
 	}
 	return FALSE;
 }
+uint32_t card::resolve_bitmask_effects(
+		uint32_t initial,
+		uint32_t add,
+		uint32_t remove,
+		uint32_t change,
+		uint32_t* temp,
+		bitmask_resolve_callback callback) {
+	if(temp && *temp != UINT32_MAX) // prevent recursion, return the former value
+		return *temp;
+	effect_set effects;
+	uint32_t value = initial;
+	if(callback)
+		value = callback(initial);
+	if(temp)
+		*temp = value;
+	if(add)
+		filter_effect(add, &effects, FALSE);
+	if(remove)
+		filter_effect(remove, &effects, FALSE);
+	if(change)
+		filter_effect(change, &effects, FALSE);
+	std::sort(effects.begin(), effects.end(), effect_sort_id);
+	for(auto& peffect : effects) {
+		if(peffect->code == add)
+			value |= peffect->get_value(this);
+		else if(peffect->code == remove)
+			value &= ~(peffect->get_value(this));
+		else if(peffect->code == change)
+			value = peffect->get_value(this);
+		if(callback)
+			value = callback(value);
+		if(temp)
+			*temp = value;
+	}
+	if(temp)
+		*temp = UINT32_MAX;
+	return value;
+}
+uint32_t card::get_card_type() {
+	return resolve_bitmask_effects(
+		data.type,
+		EFFECT_ADD_CARD_TYPE,
+		EFFECT_REMOVE_CARD_TYPE,
+		EFFECT_CHANGE_CARD_TYPE,
+		&temp.card_type);
+}
 uint32_t card::get_type() {
 	if(assume_type == ASSUME_TYPE)
 		return assume_value;
-	if(!(current.location & (LOCATION_ONFIELD | LOCATION_HAND | LOCATION_GRAVE)))
-		return data.type;
 	if(current.is_location(LOCATION_PZONE))
 		return TYPE_PENDULUM + TYPE_SPELL;
 	if(temp.type != UINT32_MAX) // prevent recursion, return the former value
 		return temp.type;
-	effect_set effects;
-	int32_t type = data.type;
-	temp.type = data.type;
-	filter_effect(EFFECT_ADD_TYPE, &effects, FALSE);
-	filter_effect(EFFECT_REMOVE_TYPE, &effects, FALSE);
-	filter_effect(EFFECT_CHANGE_TYPE, &effects);
-	for (effect_set::size_type i = 0; i < effects.size(); ++i) {
-		if (effects[i]->code == EFFECT_ADD_TYPE)
-			type |= effects[i]->get_value(this);
-		else if (effects[i]->code == EFFECT_REMOVE_TYPE)
-			type &= ~(effects[i]->get_value(this));
-		else
-			type = effects[i]->get_value(this);
-		temp.type = type;
-	}
-	temp.type = UINT32_MAX;
-	if (data.type & TYPE_TOKEN)
-		type |= TYPE_TOKEN;
-	return type;
+	uint32_t card_type = get_card_type();
+	if(!(current.location & (LOCATION_ONFIELD | LOCATION_HAND | LOCATION_GRAVE)))
+		return card_type;
+	return resolve_bitmask_effects(
+		card_type,
+		EFFECT_ADD_TYPE,
+		EFFECT_REMOVE_TYPE,
+		EFFECT_CHANGE_TYPE,
+		&temp.type,
+		[this](uint32_t value) {
+			if(data.type & TYPE_TOKEN)
+				value |= TYPE_TOKEN;
+			return value;
+		});
 }
 uint32_t card::get_fusion_type() {
 	if(current.location == LOCATION_SZONE && (data.type & TYPE_MONSTER) && !pduel->game_field->core.not_material)
@@ -1141,25 +1188,12 @@ uint32_t card::get_attribute() {
 		return assume_value;
 	if(!(data.type & TYPE_MONSTER) && !(get_type() & TYPE_MONSTER) && !is_affected_by_effect(EFFECT_PRE_MONSTER))
 		return 0;
-	if(temp.attribute != UINT32_MAX) // prevent recursion, return the former value
-		return temp.attribute;
-	effect_set effects;
-	auto attribute = data.attribute;
-	temp.attribute = data.attribute;
-	filter_effect(EFFECT_ADD_ATTRIBUTE, &effects, FALSE);
-	filter_effect(EFFECT_REMOVE_ATTRIBUTE, &effects, FALSE);
-	filter_effect(EFFECT_CHANGE_ATTRIBUTE, &effects);
-	for (effect_set::size_type i = 0; i < effects.size(); ++i) {
-		if (effects[i]->code == EFFECT_ADD_ATTRIBUTE)
-			attribute |= effects[i]->get_value(this);
-		else if (effects[i]->code == EFFECT_REMOVE_ATTRIBUTE)
-			attribute &= ~(effects[i]->get_value(this));
-		else if (effects[i]->code == EFFECT_CHANGE_ATTRIBUTE)
-			attribute = effects[i]->get_value(this);
-		temp.attribute = attribute;
-	}
-	temp.attribute = UINT32_MAX;
-	return attribute;
+	return resolve_bitmask_effects(
+		data.attribute,
+		EFFECT_ADD_ATTRIBUTE,
+		EFFECT_REMOVE_ATTRIBUTE,
+		EFFECT_CHANGE_ATTRIBUTE,
+		&temp.attribute);
 }
 uint32_t card::get_fusion_attribute(uint8_t playerid) {
 	effect_set effects;
@@ -1208,25 +1242,12 @@ uint32_t card::get_race() {
 		return assume_value;
 	if(!(data.type & TYPE_MONSTER) && !(get_type() & TYPE_MONSTER) && !is_affected_by_effect(EFFECT_PRE_MONSTER))
 		return 0;
-	if(temp.race != UINT32_MAX) // prevent recursion, return the former value
-		return temp.race;
-	effect_set effects;
-	auto race = data.race;
-	temp.race = data.race;
-	filter_effect(EFFECT_ADD_RACE, &effects, FALSE);
-	filter_effect(EFFECT_REMOVE_RACE, &effects, FALSE);
-	filter_effect(EFFECT_CHANGE_RACE, &effects);
-	for (effect_set::size_type i = 0; i < effects.size(); ++i) {
-		if (effects[i]->code == EFFECT_ADD_RACE)
-			race |= effects[i]->get_value(this);
-		else if (effects[i]->code == EFFECT_REMOVE_RACE)
-			race &= ~(effects[i]->get_value(this));
-		else if (effects[i]->code == EFFECT_CHANGE_RACE)
-			race = effects[i]->get_value(this);
-		temp.race = race;
-	}
-	temp.race = UINT32_MAX;
-	return race;
+	return resolve_bitmask_effects(
+		data.race,
+		EFFECT_ADD_RACE,
+		EFFECT_REMOVE_RACE,
+		EFFECT_CHANGE_RACE,
+		&temp.race);
 }
 uint32_t card::get_link_race(uint8_t playerid) {
 	effect_set effects;
@@ -1317,19 +1338,27 @@ uint32_t card::get_rscale() {
 	return rscale;
 }
 uint32_t card::get_link_marker() {
+	if(temp.link_marker != UINT32_MAX) // prevent recursion, return the former value
+		return temp.link_marker;
 	effect_set effects;
 	effect_set effects2;
 	uint32_t link_marker = data.link_marker;
+	temp.link_marker = link_marker;
 	if(!(data.type & TYPE_LINK) || current.location == LOCATION_SZONE) {
 		link_marker = 0;
+		temp.link_marker = link_marker;
 		effect_set effects3;
 		filter_effect(EFFECT_LINK_SPELL_KOISHI, &effects3);
-		if(!effects3.size())
+		if(!effects3.size()) {
+			temp.link_marker = UINT32_MAX;
 			return 0;
+		}
 		for (int32_t i = 0; i < effects3.size(); ++i) {
 			card* ocard = effects3[i]->get_handler();
-			if (!(effects3[i]->type & EFFECT_TYPE_FIELD) || !(ocard && ocard->to_leave_fromex))
+			if (!(effects3[i]->type & EFFECT_TYPE_FIELD) || !(ocard && ocard->to_leave_fromex)) {
 				link_marker = effects3[i]->get_value(this);
+				temp.link_marker = link_marker;
+			}
 		}
 	}
 	filter_effect(EFFECT_ADD_LINK_MARKER_KOISHI, &effects, FALSE);
@@ -1341,12 +1370,15 @@ uint32_t card::get_link_marker() {
 			link_marker |= effects[i]->get_value(this);
 		else if (effects[i]->code == EFFECT_REMOVE_LINK_MARKER_KOISHI && (!(effects[i]->type & EFFECT_TYPE_FIELD) || !(ocard && ocard->to_leave_fromex)))
 			link_marker &= ~(effects[i]->get_value(this));
+		temp.link_marker = link_marker;
 	}
 	for (int32_t i = 0; i < effects2.size(); ++i) {
 		card* ocard = effects2[i]->get_handler();
 		if (!(effects2[i]->type & EFFECT_TYPE_FIELD) || !(ocard && ocard->to_leave_fromex))
 			link_marker = effects2[i]->get_value(this);
+		temp.link_marker = link_marker;
 	}
+	temp.link_marker = UINT32_MAX;
 	return link_marker;
 }
 uint32_t card::is_link_marker(uint32_t dir) {
@@ -3586,8 +3618,6 @@ int32_t card::is_can_be_special_summoned(effect* reason_effect, uint32_t sumtype
 	if(reason_effect->get_handler() == this)
 		reason_effect->status |= EFFECT_STATUS_SPSELF;
 	if(current.location == LOCATION_MZONE)
-		return FALSE;
-	if(current.location == LOCATION_REMOVED && (current.position & POS_FACEDOWN))
 		return FALSE;
 	if(is_affected_by_effect(EFFECT_REVIVE_LIMIT) && !is_status(STATUS_PROC_COMPLETE)) {
 		if((!nolimit && (current.location & (LOCATION_GRAVE | LOCATION_REMOVED | LOCATION_SZONE)))

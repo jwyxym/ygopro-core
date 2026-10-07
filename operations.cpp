@@ -442,6 +442,7 @@ int32_t field::draw(uint16_t step, effect* reason_effect, uint32_t reason, uint8
 		card_set* drawed_set = (card_set*)core.units.begin()->ptr1;
 		core.operated_set.swap(*drawed_set);
 		delete drawed_set;
+		refresh_hand_public_status();
 		returns.ivalue[0] = (int32_t)core.operated_set.size();
 		return TRUE;
 	}
@@ -3991,11 +3992,11 @@ int32_t field::send_to(uint16_t step, group * targets, effect * reason_effect, u
 			if(!(reason & REASON_RULE) &&
 			        (pcard->get_status(STATUS_SUMMONING | STATUS_SPSUMMON_STEP)
 			         || ((pcard->current.reason & REASON_EFFECT) && !pcard->is_affect_by_effect(pcard->current.reason_effect))
-			         || (dest == LOCATION_HAND && !pcard->is_capable_send_to_hand(core.reason_player))
-			         || (dest == LOCATION_DECK && !pcard->is_capable_send_to_deck(core.reason_player, send_activating))
-			         || (dest == LOCATION_REMOVED && !pcard->is_removeable(core.reason_player, pcard->sendto_param.position, reason))
-			         || (dest == LOCATION_GRAVE && !pcard->is_capable_send_to_grave(core.reason_player))
-			         || (dest == LOCATION_EXTRA && !pcard->is_capable_send_to_extra(core.reason_player)))) {
+			         || (dest == LOCATION_HAND && !pcard->is_capable_send_to_hand(pcard->current.reason_player))
+			         || (dest == LOCATION_DECK && !pcard->is_capable_send_to_deck(pcard->current.reason_player, send_activating))
+			         || (dest == LOCATION_REMOVED && !pcard->is_removeable(pcard->current.reason_player, pcard->sendto_param.position, reason))
+			         || (dest == LOCATION_GRAVE && !pcard->is_capable_send_to_grave(pcard->current.reason_player))
+			         || (dest == LOCATION_EXTRA && !pcard->is_capable_send_to_extra(pcard->current.reason_player)))) {
 				pcard->current.reason = pcard->temp.reason;
 				pcard->current.reason_player = pcard->temp.reason_player;
 				pcard->current.reason_effect = pcard->temp.reason_effect;
@@ -4033,6 +4034,7 @@ int32_t field::send_to(uint16_t step, group * targets, effect * reason_effect, u
 				if(pcard->current.position & POS_FACEUP) {
 					pcard->previous.code = pcard->get_code();
 					pcard->previous.code2 = pcard->get_another_code();
+					pcard->previous.card_type = pcard->get_card_type();
 					pcard->previous.type = pcard->get_type();
 					if(pcard->current.location & LOCATION_MZONE) {
 						pcard->previous.level = pcard->get_level();
@@ -4047,6 +4049,7 @@ int32_t field::send_to(uint16_t step, group * targets, effect * reason_effect, u
 					auto codes = pcard->get_original_code_rule();
 					pcard->previous.code = std::get<0>(codes);
 					pcard->previous.code2 = std::get<1>(codes);
+					pcard->previous.card_type = pcard->data.type;
 					pcard->previous.type = pcard->data.type;
 					pcard->previous.level = pcard->data.level;
 					pcard->previous.rank = pcard->data.level;
